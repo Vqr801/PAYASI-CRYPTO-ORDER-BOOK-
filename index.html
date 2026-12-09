@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e11">
+<meta name="description" content="PAYASI AI PRO Order Book live dashboard">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<title>PAYASI CRYPTO ORDER BOOK</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:12px;background:#0b0e11;color:#eaecef;font:14px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;flex-direction:column}
+.app{width:100%;max-width:480px}.top,.tabs,.toolbar,.titlebar,.ticker-top,.ratio{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.top{margin-bottom:9px;flex-wrap:wrap}.tabs{overflow-x:auto;margin-bottom:9px;justify-content:flex-start}
+select,button{background:#1e2329;color:#eaecef;border:1px solid #343b45;border-radius:6px;padding:8px;font-size:13px}
+button{cursor:pointer}.pair{white-space:nowrap;flex:1}.pair.active,.mode.active{border-color:#f0b90b;color:#f0b90b}
+.card{background:#161a1e;border:1px solid #2b3139;border-radius:10px;padding:12px}
+.titlebar{margin-bottom:12px}.title{font-weight:700}.status{font-size:12px;color:#f0b90b}.status.ok{color:#10ff71}.status.bad{color:#ff536b}
+.toolbar{margin-bottom:9px}.modes{display:flex;gap:5px}.mode{padding:6px 9px}
+.headers,.level{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:8px;align-items:center}
+.headers{font-size:11px;color:#848e9c;padding:0 6px 7px;border-bottom:1px solid #2b3139}
+.headers span:not(:first-child),.level span:not(:first-child){text-align:right}
+.book{display:flex;flex-direction:column;gap:2px}.level{height:24px;padding:0 6px;position:relative;overflow:hidden;font-size:12px;font-variant-numeric:tabular-nums}
+.level span{z-index:1;white-space:nowrap}.depth{position:absolute;right:0;top:0;bottom:0;z-index:0}
+.askbg{background:#ff3b5c30}.bidbg{background:#10ff7130}.askprice{color:#ff536b;font-weight:700}.bidprice{color:#10ff71;font-weight:700}
+.ticker{margin:7px 0;background:#1e2329;border-radius:7px;padding:9px}
+.big{font-size:20px;font-weight:800;color:#10ff71}.big.down{color:#ff536b}.muted{font-size:11px;color:#9aa4b2}
+.ratio{font-size:11px;font-weight:700;margin-top:8px}.buy{color:#10ff71;white-space:nowrap}.sell{color:#ff536b;white-space:nowrap}
+.track{height:7px;background:#ff536b;border-radius:8px;overflow:hidden;flex:1}.track>i{display:block;height:100%;width:50%;background:#10ff71}
+.install{border-color:#f0b90b;color:#f0b90b}.note{font-size:11px;color:#8993a1;line-height:1.5;margin-top:10px}
+@media(max-width:360px){body{padding:7px}.card{padding:9px}.level{font-size:11px}.headers{font-size:10px}}
+</style>
+</head>
+<body><main class="app">
+<div class="top">
+<select id="exchange"><option value="kraken">Kraken</option><option value="coinbase">Coinbase</option><option value="bitstamp">Bitstamp</option></select>
+<select id="speed"><option value="200">Fast 0.2s</option><option value="500" selected>Normal 0.5s</option><option value="1000">Calm 1.0s</option></select>
+<button id="install" class="install" hidden>Install App</button>
+</div>
+<div class="tabs" id="pairs"></div>
+<section class="card">
+<div class="titlebar"><span class="title">PAYASI CRYPTO ORDER BOOK</span><span id="status" class="status">● Connecting…</span></div>
+<div class="toolbar"><div class="modes">
+<button class="mode active" data-mode="both">Both</button><button class="mode" data-mode="bids">Bids</button><button class="mode" data-mode="asks">Asks</button>
+</div><select id="tick"></select></div>
+<div class="headers"><span>Price (USD)</span><span id="amountHead">Amount</span><span>Total USD</span></div>
+<div class="book" id="asks"></div>
+<div class="ticker"><div class="ticker-top"><span id="price" class="big">--</span><span id="spread" class="muted">Spread: --</span></div>
+<div class="ratio"><span id="buyPct" class="buy">Buy --%</span><div class="track"><i id="buyBar"></i></div><span id="sellPct" class="sell">Sell --%</span></div></div>
+<div class="book" id="bids"></div>
+</section>
+<p class="note">लाइव ऑर्डर बुक के लिए इंटरनेट आवश्यक है। डेटा एक्सचेंज के WebSocket से आता है; यह ट्रेडिंग सलाह नहीं है। ऐप इंस्टॉल करने के लिए इसे HTTPS वेबसाइट (जैसे GitHub Pages) पर खोलें।</p>
+</main>
+<script>
+const pairs=['BTC/USD','ETH/USD','SOL/USD','XRP/USD','EUR/USD'];
+const ticks={'BTC/USD':[0.1,1,5,10,50],'ETH/USD':[0.01,0.1,1,5],'SOL/USD':[0.01,0.05,0.1,0.5],'XRP/USD':[0.0001,0.001,0.01],'EUR/USD':[0.0001,0.0005,0.001]};
+let ws=null, exchange='kraken', pair='BTC/USD', mode='both', tick=0.1, timer=null, retry=null, lastMid=0, book={bids:{},asks:{}}, reconnectDelay=1500, manualClose=false, installPrompt=null;
+const $=id=>document.getElementById(id);
+function status(s,c=''){ $('status').textContent='● '+s; $('status').className='status '+c; }
+function fillPairs(){ $('pairs').innerHTML=pairs.map(p=>`<button class="pair ${p===pair?'active':''}" data-pair="${p}">${p}</button>`).join(''); }
+function fillTicks(){let a=ticks[pair];tick=a[0];$('tick').innerHTML=a.map(v=>`<option value="${v}">${v}</option>`).join('');$('amountHead').textContent='Amount ('+pair.split('/')[0]+')';}
+function resetBook(){book={bids:{},asks:{}};lastMid=0;$('price').textContent='--';$('spread').textContent='Spread: --';$('asks').innerHTML='';$('bids').innerHTML='';$('buyPct').textContent='Buy --%';$('sellPct').textContent='Sell --%';$('buyBar').style.width='50%';}
+function closeSocket(){manualClose=true;if(retry)clearTimeout(retry);if(ws){ws.onclose=null;ws.onerror=null;try{ws.close()}catch(e){}}ws=null;}
+function connect(){closeSocket();resetBook();manualClose=false;status('Connecting…');if(exchange==='coinbase'&&pair==='EUR/USD'){status('EUR/USD not on Coinbase','bad');return}
+try{if(exchange==='kraken')connectKraken();else if(exchange==='coinbase')connectCoinbase();else connectBitstamp();}catch(e){status('Connection error','bad');scheduleReconnect();}}
+function scheduleReconnect(){if(manualClose)return;if(retry)clearTimeout(retry);status('Reconnecting…','bad');retry=setTimeout(()=>{reconnectDelay=Math.min(reconnectDelay*1.7,15000);connect();},reconnectDelay);}
+function socket(url,onOpen,onMessage){ws=new WebSocket(url);ws.onopen=()=>{reconnectDelay=1500;status(exchange.toUpperCase()+' · '+pair,'ok');onOpen()};ws.onmessage=e=>{try{onMessage(JSON.parse(e.data))}catch(err){}};ws.onerror=()=>status('Connection issue','bad');ws.onclose=()=>{if(!manualClose)scheduleReconnect()};}
+function apply(side,items,priceKey,qtyKey){for(const x of items||[]){let p=Number(x[priceKey]),q=Number(x[qtyKey]);if(!Number.isFinite(p)||!Number.isFinite(q))continue;if(q===0)delete book[side][p];else book[side][p]=q;}}
+function connectKraken(){socket('wss://ws.kraken.com/v2',()=>ws.send(JSON.stringify({method:'subscribe',params:{channel:'book',symbol:[pair],depth:25}})),m=>{if(m.channel!=='book'||!m.data?.length)return;let d=m.data[0];if(m.type==='snapshot')book={bids:{},asks:{}};apply('bids',d.bids,'price','qty');apply('asks',d.asks,'price','qty');});}
+function connectCoinbase(){socket('wss://advanced-trade-ws.coinbase.com',()=>ws.send(JSON.stringify({type:'subscribe',channel:'level2',product_ids:[pair.replace('/','-')]})),m=>{if(m.channel!=='l2_data'||!m.events)return;m.events.forEach(ev=>{if(ev.type==='snapshot')book={bids:{},asks:{}};(ev.updates||[]).forEach(u=>{let side=u.side==='bid'?'bids':'asks',p=Number(u.price_level),q=Number(u.new_quantity);if(q===0)delete book[side][p];else if(p>0&&q>0)book[side][p]=q;});});});}
+function connectBitstamp(){let ch='order_book_'+pair.replace('/','').toLowerCase();socket('wss://ws.bitstamp.net',()=>ws.send(JSON.stringify({event:'bts:subscribe',data:{channel:ch}})),m=>{if(m.event==='data'&&m.data){book={bids:{},asks:{}};(m.data.bids||[]).slice(0,50).forEach(([p,q])=>{if(+q>0)book.bids[+p]=+q});(m.data.asks||[]).slice(0,50).forEach(([p,q])=>{if(+q>0)book.asks[+p]=+q});}});}
+function decimals(n){let s=String(n);return s.includes('.')?s.split('.')[1].length:0}
+function grouped(side,isAsk){let out={};for(let [ps,qty] of Object.entries(side)){let p=+ps,b=isAsk?Math.ceil((p-1e-12)/tick)*tick:Math.floor((p+1e-12)/tick)*tick,k=b.toFixed(decimals(tick));out[k]=(out[k]||0)+qty;}return Object.entries(out).map(([p,q])=>[+p,q]);}
+function compact(n,d=2){if(n>=1e6)return(n/1e6).toFixed(d)+'M';if(n>=1e3)return(n/1e3).toFixed(d)+'K';return n.toFixed(d)}
+function amount(n){return n>=1e6?(n/1e6).toFixed(3)+'M':n>=1e3?(n/1e3).toFixed(3)+'K':n.toFixed(5)}
+function render(){let count=mode==='both'?14:26,dp=decimals(tick),asks=grouped(book.asks,true).sort((a,b)=>a[0]-b[0]).slice(0,count),bids=grouped(book.bids,false).sort((a,b)=>b[0]-a[0]).slice(0,count);
+let ca=0,cb=0,A=asks.map(([p,q])=>({p,q,cum:ca+=q})),B=bids.map(([p,q])=>({p,q,cum:cb+=q}));
+$('asks').style.display=mode==='bids'?'none':'flex';$('bids').style.display=mode==='asks'?'none':'flex';
+$('asks').innerHTML=A.slice().reverse().map(x=>`<div class="level"><i class="depth askbg" style="width:${100*x.cum/(ca||1)}%"></i><span class="askprice">${x.p.toFixed(dp)}</span><span>${amount(x.q)}</span><span>${compact(x.p*x.q)}</span></div>`).join('');
+$('bids').innerHTML=B.map(x=>`<div class="level"><i class="depth bidbg" style="width:${100*x.cum/(cb||1)}%"></i><span class="bidprice">${x.p.toFixed(dp)}</span><span>${amount(x.q)}</span><span>${compact(x.p*x.q)}</span></div>`).join('');
+if(asks.length&&bids.length){let ask=asks[0][0],bid=bids[0][0],mid=(ask+bid)/2,el=$('price');el.textContent=mid.toFixed(dp)+(lastMid?(mid>=lastMid?' ↑':' ↓'):'');el.className='big'+(lastMid&&mid<lastMid?' down':'');$('spread').textContent='Spread: '+(ask-bid).toFixed(dp);lastMid=mid;}
+let total=ca+cb;if(total>0){let pct=cb/total*100;$('buyPct').textContent='Buy '+pct.toFixed(2)+'%';$('sellPct').textContent='Sell '+(100-pct).toFixed(2)+'%';$('buyBar').style.width=pct+'%';}}
+function startLoop(){if(timer)clearInterval(timer);timer=setInterval(render,Number($('speed').value));}
+$('pairs').addEventListener('click',e=>{let b=e.target.closest('[data-pair]');if(!b)return;pair=b.dataset.pair;fillPairs();fillTicks();connect();});
+$('exchange').addEventListener('change',e=>{exchange=e.target.value;connect()});
+$('speed').addEventListener('change',startLoop);
+$('tick').addEventListener('change',e=>{tick=Number(e.target.value);render()});
+document.querySelectorAll('.mode').forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('active',x===b));render()}));
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').hidden=false});
+$('install').addEventListener('click',async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('install').hidden=true});
+window.addEventListener('appinstalled',()=>{$('install').hidden=true});
+if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
+fillPairs();fillTicks();startLoop();connect();
+</script></body></html>
